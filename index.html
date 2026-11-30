@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zormelo Data | Mop Melo Organic Products</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#065f46" />
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex justify-center">
+  <div class="w-full max-w-md bg-white min-h-screen shadow-lg flex flex-col">
+    <header class="p-4 border-b flex justify-between items-center bg-emerald-800 text-white">
+      <div>
+        <h1 class="font-bold text-lg tracking-tight">ZORMELO DATA</h1>
+        <p class="text-xs text-emerald-200">Powered by Mop Melo Organic Products</p>
+      </div>
+      <span id="netBadge" class="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-600">
+        ● Online
+      </span>
+    </header>
+
+    <div class="m-4 p-4 rounded-xl bg-slate-900 text-white flex justify-between items-center">
+      <div>
+        <p class="text-xs text-slate-400">Available Wallet Balance</p>
+        <p id="walletBalance" class="text-2xl font-bold mt-1">GH₵ 500.00</p>
+      </div>
+      <button onclick="openTopUp()" class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold px-4 py-2 rounded-lg text-sm">
+        + Top Up
+      </button>
+    </div>
+
+    <main class="px-4 flex-1 space-y-4">
+      <div>
+        <label class="text-xs font-semibold text-slate-500 uppercase">1. Select Network</label>
+        <div class="grid grid-cols-3 gap-2 mt-1">
+          <button onclick="selectNetwork('MTN')" id="btn-MTN" class="net-btn p-3 rounded-xl border-2 border-emerald-600 bg-emerald-50 font-bold text-center">MTN</button>
+          <button onclick="selectNetwork('TELECEL')" id="btn-TELECEL" class="net-btn p-3 rounded-xl border font-bold text-center">Telecel</button>
+          <button onclick="selectNetwork('AT')" id="btn-AT" class="net-btn p-3 rounded-xl border font-bold text-center">AT</button>
+        </div>
+      </div>
+
+      <div>
+        <label class="text-xs font-semibold text-slate-500 uppercase">2. Customer Phone Number</label>
+        <input id="phoneInput" type="tel" maxlength="10" placeholder="e.g. 024 123 4567"
+               oninput="autoDetectNetwork(this.value)"
+               class="mt-1 w-full p-3 text-lg font-mono border-2 rounded-xl focus:border-emerald-600 outline-none" />
+      </div>
+
+      <div>
+        <label class="text-xs font-semibold text-slate-500 uppercase">3. Choose Wholesale Bundle</label>
+        <div id="bundleGrid" class="grid grid-cols-2 gap-2 mt-1"></div>
+      </div>
+
+      <button id="sendBtn" onclick="handleSendData()"
+              class="w-full py-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-base shadow-md">
+        SEND DATA NOW
+      </button>
+
+      <div class="pt-2 pb-6">
+        <div class="flex justify-between items-center mb-2">
+          <h2 class="text-xs font-semibold text-slate-500 uppercase">Offline Queue & Recent Orders</h2>
+          <span id="queueCount" class="text-xs font-bold text-amber-600">0 Queued</span>
+        </div>
+        <div id="orderList" class="space-y-2 text-sm"></div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+
+    const SELLER_ID = 'DEMO-SELLER-UUID';
+    let selectedNetwork = 'MTN';
+    let selectedBundle = null;
+
+    const BUNDLES = [
+      { id: 'b1', network: 'MTN', label: '1 GB', price: 4.75 },
+      { id: 'b2', network: 'MTN', label: '2 GB', price: 9.30 },
+      { id: 'b3', network: 'MTN', label: '5 GB', price: 22.60 },
+      { id: 'b4', network: 'MTN', label: '10 GB', price: 44.50 },
+      { id: 'b5', network: 'TELECEL', label: '1 GB', price: 4.55 },
+      { id: 'b6', network: 'TELECEL', label: '2 GB', price: 8.90 },
+      { id: 'b7', network: 'AT', label: '1 GB', price: 4.35 },
+      { id: 'b8', network: 'AT', label: '2 GB', price: 8.60 }
+    ];
+
+    function updateNetworkUI() {
+      const online = navigator.onLine;
+      const badge = document.getElementById('netBadge');
+      const btn = document.getElementById('sendBtn');
+      badge.textContent = online ? '● Online' : '● Offline Mode';
+      badge.className = online
+        ? 'text-xs font-semibold px-3 py-1 rounded-full bg-emerald-600'
+        : 'text-xs font-semibold px-3 py-1 rounded-full bg-amber-500 text-slate-950';
+      btn.textContent = online ? 'SEND DATA NOW' : 'QUEUE ORDER OFFLINE';
+      if (online) flushOfflineQueue();
+    }
+
+    window.addEventListener('online', updateNetworkUI);
+    window.addEventListener('offline', updateNetworkUI);
+
+    function autoDetectNetwork(val) {
+      if (val.startsWith('024') || val.startsWith('054') || val.startsWith('055') || val.startsWith('059')) selectNetwork('MTN');
+      else if (val.startsWith('020') || val.startsWith('050')) selectNetwork('TELECEL');
+      else if (val.startsWith('027') || val.startsWith('057') || val.startsWith('026') || val.startsWith('056')) selectNetwork('AT');
+    }
+
+    function selectNetwork(net) {
+      selectedNetwork = net;
+      document.querySelectorAll('.net-btn').forEach(b => b.className = 'net-btn p-3 rounded-xl border font-bold text-center');
+      document.getElementById(`btn-${net}`).className = 'net-btn p-3 rounded-xl border-2 border-emerald-600 bg-emerald-50 font-bold text-center';
+      renderBundles();
+    }
+
+    function renderBundles() {
+      const grid = document.getElementById('bundleGrid');
+      const filtered = BUNDLES.filter(b => b.network === selectedNetwork);
+      selectedBundle = filtered[0];
+      grid.innerHTML = filtered.map((b, i) => `
+        <button onclick="chooseBundle('${b.id}')" id="bnd-${b.id}"
+                class="bnd-btn p-3 rounded-xl border-2 ${i === 0 ? 'border-emerald-600 bg-emerald-50' : 'border-slate-200'} text-left">
+          <div class="font-bold text-base">${b.label}</div>
+          <div class="text-xs text-slate-600">Cost: GH₵ ${b.price.toFixed(2)}</div>
+        </button>
+      `).join('');
+    }
+
+    function chooseBundle(id) {
+      selectedBundle = BUNDLES.find(b => b.id === id);
+      document.querySelectorAll('.bnd-btn').forEach(el => el.className = 'bnd-btn p-3 rounded-xl border-2 border-slate-200 text-left');
+      document.getElementById(`bnd-${id}`).className = 'bnd-btn p-3 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-left';
+    }
+
+    function handleSendData() {
+      const phone = document.getElementById('phoneInput').value.trim();
+      if (phone.length < 10) return alert('Enter a valid 10-digit Ghana phone number.');
+
+      const order = {
+        client_order_id: crypto.randomUUID(),
+        seller_id: SELLER_ID,
+        bundle_id: selectedBundle.id,
+        bundle_label: `${selectedNetwork} ${selectedBundle.label}`,
+        price: selectedBundle.price,
+        recipient_phone: phone,
+        status: navigator.onLine ? 'Sending...' : 'Queued Offline'
+      };
+
+      const queue = JSON.parse(localStorage.getItem('zormelo_queue') || '[]');
+      queue.unshift(order);
+      localStorage.setItem('zormelo_queue', JSON.stringify(queue));
+      document.getElementById('phoneInput').value = '';
+      renderOrders();
+      if (navigator.onLine) flushOfflineQueue();
+    }
+
+    async function flushOfflineQueue() {
+      const queue = JSON.parse(localStorage.getItem('zormelo_queue') || '[]');
+      for (const item of queue) {
+        if (item.status === 'Delivered') continue;
+        try {
+          const res = await fetch('/api/orders/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(item)
+          });
+          if (res.ok) item.status = 'Delivered';
+        } catch (e) { break; }
+      }
+      localStorage.setItem('zormelo_queue', JSON.stringify(queue));
+      renderOrders();
+    }
+
+    function renderOrders() {
+      const queue = JSON.parse(localStorage.getItem('zormelo_queue') || '[]');
+      const pending = queue.filter(q => q.status !== 'Delivered').length;
+      document.getElementById('queueCount').textContent = `${pending} Queued`;
+      document.getElementById('orderList').innerHTML = queue.slice(0, 8).map(o => `
+        <div class="p-3 rounded-lg border flex justify-between items-center">
+          <div>
+            <div class="font-semibold">${o.bundle_label} → ${o.recipient_phone}</div>
+            <div class="text-xs text-slate-500">GH₵ ${o.price.toFixed(2)}</div>
+          </div>
+          <span class="text-xs font-bold px-2 py-1 rounded ${o.status === 'Delivered' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+            ${o.status}
+          </span>
+        </div>
+      `).join('');
+    }
+
+    function openTopUp() {
+      alert('Connect your Paystack / Hubtel merchant public key here to launch MoMo checkout for Mop Melo Organic Products.');
+    }
+
+    renderBundles();
+    renderOrders();
+    updateNetworkUI();
+  </script>
+</body>
+</html>
