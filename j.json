@@ -1,0 +1,116 @@
+require('dotenv').config();
+const express = require('express');
+const crypto = require('crypto');
+const { createClient } = require('@supabase/supabase-js');
+
+const app = express();
+app.use(express.json());
+app.use(express.static('public'));
+
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+
+// 1. Fetch Seller Profile, Bundles & Recent Orders
+app.get('/api/bootstrap/:sellerId', async (req, res) => {
+  const { sellerId } = req.params;
+  const [{ data: seller }, { data: bundles }, { data: orders }] = await Promise.all([
+    supabase.from('zd_sellers').select('id, full_name, phone_number, tier, wallet_balance').eq('id', sellerId).single(),
+    supabase.from('zd_bundles').select('*').eq('is_active', true).order('data_size_mb'),
+    supabase.from('zd_orders').select('*, zd_bundles(network, label)').eq('seller_id', sellerId).order('created_at', { ascending: false }).limit(25)
+  ]);
+  res.json({ seller, bundles, orders });
+});
+
+// 2. Sync Offline / Live Order & Dispatch to Wholesale Vendor API
+app.post('/api/orders/sync', async (req, res) => {
+  const { client_order_id, seller_id, bundle_id, recipient_phone } = req.body;
+
+  // Step A: Atomic Wallet Deduction in PostgreSQL
+  const { data: result, error } = await supabase.rpc('zd_place_data_order', {
+    p_client_order_id: client_order_id,
+    p_seller_id: seller_id,
+    p_bundle_id: bundle_id,
+    p_recipient_phone: recipient_phone
+  });
+
+  if (error) return res.status(400).json({ error: error.message });
+  if (result.status === 'duplicate_ignored') return res.json(result);
+
+  // Step B: Dispatch to Wholesale Data Vendor API
+  try {
+    const { data: bundle } = await supabase.from('zd_bundles').select('*').eq('id', bundle_id).single();
+
+    const vendorRes = await fetch(process.env.VENDOR_API_URL, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.VENDOR_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        network: bundle.network,
+        volume_mb: bundle.data_size_mb,
+        recipient: recipient_phone,
+        reference: result.order_id
+      })
+    });
+
+    const vendorData = await vendorRes.json();
+    if (!vendorRes.ok) throw new Error(vendorData.message || 'Vendor dispatch failed');
+
+    await supabase.from('zd_orders')
+      .update({ status: 'delivered', vendor_ref: vendorData.reference || 'OK' })
+      .eq('id', result.order_id);
+
+    res.json({ status: 'delivered', order_id: result.order_id, new_balance: result.new_balance });
+  } catch (err) {
+    // Auto-Refund Seller Wallet if Vendor Fails
+    const { data: order } = await supabase.from('zd_orders').select('*').eq('id', result.order_id).single();
+    if (order && order.status === 'processing') {
+      const { data: seller } = await supabase.from('zd_sellers').select('wallet_balance').eq('id', order.seller_id).single();
+      const refundedBalance = Number(seller.wallet_balance) + Number(order.amount_charged);
+
+      await supabase.from('zd_sellers').update({ wallet_balance: refundedBalance }).eq('id', order.seller_id);
+      await supabase.from('zd_orders').update({ status: 'failed_refunded' }).eq('id', order.id);
+      await supabase.from('zd_wallet_transactions').insert({
+        seller_id: order.seller_id,
+        type: 'auto_refund',
+        amount: order.amount_charged,
+        balance_after: refundedBalance,
+        reference: `refund_${order.id}`
+      });
+    }
+    res.status(502).json({ error: 'Network delivery failed; wallet automatically refunded.' });
+  }
+});
+
+// 3. Paystack MoMo Top-Up Webhook (Credits Seller Wallet Automatically)
+app.post('/api/webhooks/paystack', async (req, res) => {
+  const hash = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY)
+    .update(JSON.stringify(req.body)).digest('hex');
+
+  if (hash !== req.headers['x-paystack-signature']) return res.sendStatus(401);
+
+  const event = req.body;
+  if (event.event === 'charge.success') {
+    const amountGHS = event.data.amount / 100;
+    const sellerId = event.data.metadata.seller_id;
+    const reference = event.data.reference;
+
+    const { data: existing } = await supabase.from('zd_wallet_transactions').select('id').eq('reference', reference).single();
+    if (!existing) {
+      const { data: seller } = await supabase.from('zd_sellers').select('wallet_balance').eq('id', sellerId).single();
+      const newBalance = Number(seller.wallet_balance) + amountGHS;
+
+      await supabase.from('zd_sellers').update({ wallet_balance: newBalance }).eq('id', sellerId);
+      await supabase.from('zd_wallet_transactions').insert({
+        seller_id: sellerId,
+        type: 'deposit',
+        amount: amountGHS,
+        balance_after: newBalance,
+        reference
+      });
+    }
+  }
+  res.sendStatus(200);
+});
+
+app.listen(process.env.PORT || 3000, () => console.log('Zormelo Data Server running on zd_ tables'));
