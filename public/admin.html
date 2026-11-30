@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zormelo Data | Owner Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen p-4 flex justify-center">
+  <div class="w-full max-w-2xl bg-white rounded-2xl shadow-lg p-5 space-y-6">
+    <header class="border-b pb-4 flex justify-between items-center">
+      <div>
+        <h1 class="font-bold text-xl text-emerald-800">ZORMELO DATA — ADMIN</h1>
+        <p class="text-xs text-slate-500">Mop Melo Organic Products Control Panel</p>
+      </div>
+      <button onclick="loadAdmin()" class="bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold">Refresh</button>
+    </header>
+
+    <!-- Manual Wallet Credit (For Bank Transfers) -->
+    <section class="p-4 bg-slate-50 rounded-xl border space-y-3">
+      <h2 class="text-xs font-bold uppercase text-slate-600">Credit Sub-Agent Wallet (Bank Transfer / Cash)</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <input id="creditPhone" type="tel" placeholder="Agent Phone (024...)" class="p-2.5 border rounded-lg text-sm" />
+        <input id="creditAmount" type="number" placeholder="Amount (GH₵)" class="p-2.5 border rounded-lg text-sm" />
+        <button onclick="creditSeller()" class="bg-slate-900 text-white font-bold rounded-lg py-2.5 text-sm">Credit Wallet</button>
+      </div>
+    </section>
+
+    <!-- Registered Sellers -->
+    <section>
+      <h2 class="text-xs font-bold uppercase text-slate-600 mb-2">Sub-Agents & Wallet Balances</h2>
+      <div id="sellersList" class="space-y-2 text-sm"></div>
+    </section>
+
+    <!-- Recent Orders -->
+    <section>
+      <h2 class="text-xs font-bold uppercase text-slate-600 mb-2">Recent Wholesale Orders</h2>
+      <div id="ordersList" class="space-y-2 text-sm"></div>
+    </section>
+  </div>
+
+  <script>
+    let adminPass = sessionStorage.getItem('zd_admin_pass') || prompt('Enter Admin Password:');
+    if (adminPass) sessionStorage.setItem('zd_admin_pass', adminPass);
+
+    async function loadAdmin() {
+      const res = await fetch('/api/admin/overview', {
+        headers: { 'x-admin-password': adminPass }
+      });
+      if (!res.ok) {
+        sessionStorage.removeItem('zd_admin_pass');
+        return alert('Invalid Admin Password');
+      }
+      const { sellers, orders } = await res.json();
+
+      document.getElementById('sellersList').innerHTML = (sellers || []).map(s => `
+        <div class="p-3 border rounded-lg flex justify-between items-center">
+          <div>
+            <div class="font-bold">${s.full_name} (${s.phone_number})</div>
+            <div class="text-xs text-slate-500">Tier: ${s.tier.toUpperCase()}</div>
+          </div>
+          <div class="font-bold text-emerald-700">GH₵ ${Number(s.wallet_balance).toFixed(2)}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('ordersList').innerHTML = (orders || []).map(o => `
+        <div class="p-3 border rounded-lg flex justify-between items-center">
+          <div>
+            <div class="font-semibold">${o.zd_bundles?.network || ''} ${o.zd_bundles?.label || ''} → ${o.recipient_phone}</div>
+            <div class="text-xs text-slate-500">Agent: ${o.zd_sellers?.full_name || 'N/A'} • Charged: GH₵ ${Number(o.amount_charged).toFixed(2)}</div>
+          </div>
+          <span class="text-xs font-bold px-2 py-1 rounded bg-slate-100">${o.status}</span>
+        </div>
+      `).join('');
+    }
+
+    async function creditSeller() {
+      const phone_number = document.getElementById('creditPhone').value.trim();
+      const amount_ghs = document.getElementById('creditAmount').value.trim();
+      const res = await fetch('/api/admin/credit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-password': adminPass },
+        body: JSON.stringify({ phone_number, amount_ghs, note: 'manual' })
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Failed');
+      alert(`Wallet credited! New balance: GH₵ ${Number(data.new_balance).toFixed(2)}`);
+      loadAdmin();
+    }
+
+    if (adminPass) loadAdmin();
+  </script>
+</body>
+</html>
